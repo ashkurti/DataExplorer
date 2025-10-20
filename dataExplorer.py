@@ -29,6 +29,7 @@ import argparse
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from rdkit import Chem
 
 # Dependency handling
 def ensure_packages():
@@ -81,23 +82,55 @@ def load_database(path):
     else:
         raise ValueError("Unsupported JSON structure: expected list or dict.")
 
+def canonical_smiles(smiles):
+    smi = smiles.strip()
+    mol = Chem.MolFromSmiles(smi)
+    if mol:
+        return Chem.MolToSmiles(mol)
+    else:
+        print(f'Invalid SMILES:\nCould not parse: {smi}')
+        return False
+
+def match_smiles(smi1, smi2):
+    # takes two inpus smiles smi1 and smi2, ensures they are canonical and returns True if identical
+    smi1 = canonical_smiles(smi1)
+    smi2 = canonical_smiles(smi2)
+    if smi1 and smi2 and smi1==smi2:
+        return True
+    else:
+        return False
+
 def find_by_smiles(db, smiles):
-    return [entry for entry in db if entry.get("SMILES") == smiles]
+    return [entry for entry in db if match_smiles(entry.get("SMILES"),smiles)]
 
 def extract_phase_prob(entry, phase_label):
+    def parse_phase_data(data):
+        parsed = parse_possible_list(data)
+        if parsed is None:
+            return None
+        try:
+            arr = np.array(parsed, dtype=float)
+        except Exception:
+            arr = np.array(
+                [float(x) if str(x).replace(".", "", 1).replace("-", "", 1).isdigit() else np.nan for x in parsed],
+                dtype=float,
+            )
+        return arr
     data = entry.get("Data") or {}
-    raw = data.get(phase_label)
-    parsed = parse_possible_list(raw)
-    if parsed is None:
-        return None
-    try:
-        arr = np.array(parsed, dtype=float)
-    except Exception:
-        arr = np.array(
-            [float(x) if str(x).replace(".", "", 1).replace("-", "", 1).isdigit() else np.nan for x in parsed],
-            dtype=float,
-        )
-    return arr
+
+    if phase_label != "all":
+        raw = data.get(phase_label)
+        return parse_phase_data(raw)
+    else:
+        arr_dict = {}
+        for phase in data.keys():
+            raw = data.get(phase)
+            parsed = parse_phase_data(raw)
+            if parsed is not None:
+                arr_dict[phase] = parsed
+        return arr_dict
+
+
 
 def has_phase_state(entry, phase_label, threshold=1e-6):
     arr = extract_phase_prob(entry, phase_label)
@@ -121,6 +154,7 @@ def count_compound_types(db, types=("Anionic", "Cationic", "Zwitterionic", "Non-
                 break
         if not matched:
             counts["Other/Unknown"] += 1
+            print(f"Couldn't match type {t} for key {e.get("id")}")
     return counts
 
 def results_to_csv(rows, path):
@@ -204,8 +238,8 @@ def create_demo_db():
 def main():
     parser = argparse.ArgumentParser(description="Explore phase-state data from surfactant/compound databases.")
     parser.add_argument("--input", type=str, help="Path to JSON database file.")
-    parser.add_argument("--smiles", type=str, required=False, default="N=S(=O)(C)CCCCCCCCCCCC", help="Canonical SMILES to search for.")
-    parser.add_argument("--phase", type=str, required=False, default="La", help="Phase label to extract probability data for.")
+    parser.add_argument("--smiles", type=str, required=False, default="all", help="SMILES to search for.")
+    parser.add_argument("--phase", type=str, required=False, default="all", help="Phase label to extract probability data for.")
     parser.add_argument("--output", type=str, required=False, default="./outputs", help="Base output directory.")
     parser.add_argument("--no_overwrite", action="store_true", help="If set, saves output in a timestamped subfolder instead of overwriting.")
     args = parser.parse_args()
@@ -231,11 +265,16 @@ def main():
     print(f"[INFO] Loaded {len(db)} entries.")
 
     #  Step 1: Search by SMILES and summarize
-    matches = find_by_smiles(db, args.smiles)
-    print(f"[INFO] Found {len(matches)} entries matching SMILES: {args.smiles}")
+    if args.smiles != "all":
+        matches = find_by_smiles(db, args.smiles)
+        print(f"[INFO] Found {len(matches)} entries matching SMILES: {args.smiles}")
+        results_to_csv(matches_summary, matches_csv)
+    else:
+        matches = db
+
     matches_summary = [
         {"id": e.get("id"), "SMILES": e.get("SMILES"), "Name": e.get("Name"),
-         "Type": e.get("Type"), "Solvent": e.get("Solvent"), "Source": e.get("Source")}
+        "Type": e.get("Type"), "Solvent": e.get("Solvent"), "Source": e.get("Source")}
         for e in matches
     ]
     matches_csv = out_dir / "matches_summary.csv"
@@ -244,28 +283,53 @@ def main():
     # Step 2: Extract probability data for given phase 
     for e in matches:
         probs = extract_phase_prob(e, args.phase)
-        print(f"[PHASE] Entry id={e.get('id')} phase='{args.phase}' probs={probs}")
+        if not isinstance(probs, dict):
+            print(f"[PHASE] Entry id={e.get('id')} phase='{args.phase}' probs={probs}")
+        else:
+            for key in probs.keys():
+                print(f"[PHASE] Entry id={e.get('id')} phase='{key}' probs={probs[key]}")
 
     # Step 3: Query compounds containing this phase
-    found = query_compounds_with_phase(db, args.phase)
-    print(f"[INFO] Found {len(found)} compounds containing phase '{args.phase}'.")
+    if args.phase != "all":
+        found = query_compounds_with_phase(db, args.phase)
+        print(f"[INFO] Found {len(found)} compounds containing phase '{args.phase}'.")
+    else:
+        found = db
+        
     query_rows = []
     for e in found:
         arr = extract_phase_prob(e, args.phase)
-        max_val = float(np.nanmax(arr)) if arr is not None else None
-        query_rows.append({
-            "id": e.get("id"),
-            "SMILES": e.get("SMILES"),
-            "Name": e.get("Name"),
-            "Type": e.get("Type"),
-            "phase_label": args.phase,
-            "max_value": max_val
-        })
+        if not isinstance(arr, dict):
+            max_val = float(np.nanmax(arr)) if arr is not None else None
+            n_vals = np.count_nonzero(arr) if arr is not None else None
+            query_rows.append({
+                "id": e.get("id"),
+                "SMILES": e.get("SMILES"),
+                "Name": e.get("Name"),
+                "Type": e.get("Type"),
+                "phase_label": args.phase,
+                "max_value": max_val,
+                "non_zero_values": n_vals
+            })
+        else:
+            for key in arr.keys():
+                max_val = float(np.nanmax(arr[key])) if arr[key] is not None else None
+                n_vals = np.count_nonzero(arr[key]) if arr[key] is not None else None
+                query_rows.append({
+                    "id": e.get("id"),
+                    "SMILES": e.get("SMILES"),
+                    "Name": e.get("Name"),
+                    "Type": e.get("Type"),
+                    "phase_label": key,
+                    "max_value": max_val,
+                    "non_zero_values": n_vals
+                })
+
     query_csv = out_dir / "query_results.csv"
     results_to_csv(query_rows, query_csv)
 
     # Step 4: Count by ionic type
-    type_counts = count_compound_types(db)
+    type_counts = count_compound_types(found)
     type_counts_df = pd.DataFrame([type_counts])
     type_counts_csv = out_dir / "type_counts.csv"
     type_counts_df.to_csv(type_counts_csv, index=False)

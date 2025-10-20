@@ -3,7 +3,7 @@
 ## 📘 Overview
 
 The *dataExplorer.py* is a Python-based command-line tool for exploring, analysing, and summarising phase-state data associated with chemical compounds or surfactants.
-It enables researchers to search compound databases using canonical SMILES identifiers, extract phase probability data (e.g., La, L1, E, I phases), and generate structured summaries for further analysis.
+It enables researchers to search compound databases using SMILES string identifiers, extract phase probability data (e.g., La, L1, E, I phases), and generate structured summaries for further analysis.
 
 The tool is ideal for:
 
@@ -23,7 +23,7 @@ This tool provides a modular set of functions that load and interpret JSON-based
 | Capability |	Description |
 |------------ | ---------------------------------------------------------------------------------|
 | JSON Database Loading	| Loads structured compound data from JSON (list or dict formats) |
-| SMILES Querying	| Finds all compounds matching a given canonical SMILES string |
+| SMILES Querying	| Finds all compounds matching a given SMILES string |
 | Phase Extraction	| Parses and returns numerical phase probability data as NumPy arrays |
 | Phase Presence Detection |	Identifies compounds where a phase exists above a defined threshold |
 | Type Classification	| Counts and categorizes compounds (anionic, cationic, etc.) |
@@ -39,7 +39,7 @@ Clone the repository and install dependencies:
 
 
 ```
-git clone https://github.com/yourusername/DataExplorer.git
+git clone https://github.com/ashkurti/DataExplorer.git
 cd DataExplorer
 pip install -r requirements.txt
 ```
@@ -74,8 +74,8 @@ This command will:
 | Flag	| Description |
 | --- | --- |
 | --no_overwrite |	Save results in a timestamped subfolder (e.g. outputs/my_database_20251008_154501/) |
-| --smiles |	Canonical SMILES string to search for (default: "N=S(=O)(C)CCCCCCCCCCCC") |
-| --phase	| Phase label to analyze (default: "La") |
+| --smiles |	SMILES string to search for (default: "all"), "all" if all smiles are to be included |
+| --phase	| Phase label to analyze (default: "all"), "all" if all phases are to be included |
 | --output | Base output directory (default: ./outputs) |
 
 Example with timestamped output:
